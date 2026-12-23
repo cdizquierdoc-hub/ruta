@@ -40,3 +40,12 @@ Google permite un número de correos al día (unos 100 en una cuenta Gmail gratu
 `nucleo.js` está copiado dentro de `Code.gs`. Copia el cambio al otro y publica una versión nueva en Apps Script.
 
 Librerías: jsPDF (MIT), zxing-wasm (MIT), qrcode-generator (MIT), SheetJS (Apache 2.0), Lucide (ISC), tipografía REM (OFL).
+
+## Transporte
+- `transporte.html`: pantalla del supervisor (solo mira). Entra con su correo si está marcado como **Supervisor** en Administración > Equipo de transporte.
+- Al crear guías se elige **Recoger en JTM** o **Lo lleva el proveedor**. El correo se abre ya escrito en el Outlook de quien hace la guía.
+- RUTA avisa al supervisor cada 15 minutos si hay envíos nuevos, y de lunes a viernes a las 7 con todo lo pendiente.
+- Las cédulas del permiso solo las ven quien hizo la guía y el supervisor, y se borran de la guía cuando el bulto llega a bodega.
+
+## Actualizar Google (Apps Script)
+Pegar `apps-script/Code.gs`, guardar, ejecutar `configurar` y luego Implementar > Gestionar implementaciones > Editar > Nueva versión. El link no cambia.

@@ -20,6 +20,7 @@ async function inicio() {
   $('#re').onclick = escaner; var r = await api('datos'); if (r.ok && $('#li')) $('#li').textContent = r.vienen ? (r.vienen === 1 ? 'Viene 1 envío para ti.' : 'Vienen ' + r.vienen + ' envíos para ti.') : '';
 }
 function escaner() {
+  ponerInicio(volver);
   APP.innerHTML = '<div class="esc"><h1>Escanea la guía</h1><p class="g" style="margin:6px 0 14px">Apunta al QR o al código de barras pegado en el bulto.</p><div class="vis"><video playsinline muted></video><div class="marco"></div></div><form class="fila" style="flex-wrap:nowrap"><input id="en" type="text" inputmode="numeric" autocomplete="off" placeholder="O escribe el número de la guía" aria-label="Número de guía"><button class="bt cla" aria-label="Buscar">' + ico('ok') + '</button></form><div class="fila" style="margin-top:10px"><label class="bt cla ch" style="cursor:pointer">' + ico('foto', 18) + 'Leer desde una foto<input type="file" id="ei" accept="image/*" hidden></label>' + (PRUEBA ? '<button class="bt cla ch" id="ep">Prueba: simular el escaneo</button>' : '') + '<button class="bt cla ch" id="ev">Volver</button></div></div>';
   var listo = false; function leyo(t) { if (listo || !$('#en')) return; if (!leerCodigo(t) || leerCodigo(t).lote) { avisar('Ese código no es de una guía.', 'mal'); return; } listo = true; pitido(true); apagarCamara(); recibir(t); }
   encenderCamara($('video'), leyo).catch(function () { if ($('.vis')) $('.vis').hidden = true; avisar('No se pudo abrir la cámara. Escribe el número o usa una foto.', 'mal'); });
@@ -28,6 +29,7 @@ function escaner() {
   if ($('#ep')) $('#ep').onclick = function () { var g = bdLocal.guias().find(function (x) { return x.cod === YO.cod && x.estado !== 'ANU' && (!x.fin || x.fin.b.length < x.bultos); }); if (!g) g = procesar(bdLocal, 'crear', { items: [{ cod: YO.cod, contenido: 'Mueble exhibidor SMC', bultos: 2, fragil: true }] }, ctxPrueba({ rol: 'guias', nombre: 'César Izquierdo (ejemplo)' })).guias[0]; leyo(g.n); };
 }
 async function recibir(codigo) {
+  ponerInicio(volver);
   APP.innerHTML = '<div class="vac">' + ico('caja', 40) + 'Buscando la guía…</div>'; var r = await api('ver', { codigo: codigo });
   if (!YO) return;
   if (!r.ok) {

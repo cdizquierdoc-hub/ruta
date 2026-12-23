@@ -137,15 +137,48 @@ function confirmar(titulo, detalle, no) {
 }
 function marca(texto) { return '<div class="cab1"><img src="' + LOGO_CRESA + '" alt="Cresa"><i class="raya"></i><div class="marca"><b>RUTA</b><span>' + texto + '</span></div></div>'; }
 
+/* Botón "Inicio" en la cabecera: está en toda pantalla que no sea la principal */
+function ponerInicio(f) {
+  var c = $('#cab .cab1'), q = $('.quien', c); if (!c || $('#ini')) return; if (!q) { q = document.createElement('div'); q.className = 'quien'; c.append(q); }
+  q.insertAdjacentHTML('afterbegin', '<button id="ini">' + ico('inicio', 20) + 'Inicio</button>'); $('#ini').onclick = f;
+}
+
+/* ---- filtros por región, provincia, ciudad, zona y cadena. Cada lista muestra solo lo que existe con los otros filtros ---- */
+var REGIONES = { Costa: 'EL ORO,ESMERALDAS,GUAYAS,LOS RIOS,MANABI,SANTA ELENA,SANTO DOMINGO DE LOS TSACHILAS', Sierra: 'AZUAY,BOLIVAR,CANAR,CARCHI,CHIMBORAZO,COTOPAXI,IMBABURA,LOJA,PICHINCHA,TUNGURAHUA', 'Amazonía': 'MORONA SANTIAGO,NAPO,ORELLANA,PASTAZA,SUCUMBIOS,ZAMORA CHINCHIPE', 'Galápagos': 'GALAPAGOS' };
+function region(pr) { var x = sinTildes(pr); return Object.keys(REGIONES).find(function (k) { return REGIONES[k].split(',').includes(x); }) || ''; }
+var FILTROS = [['region', 'Región', 'Todas'], ['provincia', 'Provincia', 'Todas'], ['ciudad', 'Ciudad', 'Todas'], ['zona', 'Zona', 'Todas'], ['cadena', 'Cadena', 'Todas']];
+function valorF(a, k) { return k === 'region' ? region(a.provincia) : a[k] || ''; }
+function pasaF(F, a, menos) { return FILTROS.every(function (c) { return c[0] === menos || !F[c[0]] || valorF(a, c[0]) === F[c[0]]; }); }
+function bonito(v, k) { if (k === 'cadena' || k === 'region') return v; return v.replace(/^ZONA\s+/, '').replace(/\s*-\s*/, ' · ').toLowerCase().replace(/(^|[\s.·(])([a-záéíóúñ])/g, function (m, a, b) { return a + b.toUpperCase(); }).replace(/ (De|Del|Los|La|Las|El) (?=\S)/g, function (m) { return m.toLowerCase(); }); }
+/* el = dónde se dibuja, F = lo elegido, base = agencias, cambia = qué hacer al cambiar */
+function filtros(el, F, base, cambia) {
+  var n = FILTROS.filter(function (c) { return F[c[0]]; }).length, ab = $('details', el) ? $('details', el).open : n > 0 || innerWidth > 720;
+  el.innerHTML = '<details class="filt"' + (ab ? ' open' : '') + '><summary>' + ico('filtro', 20) + 'Filtrar' + (n ? ' <b>' + n + '</b>' : '') + ico('sig', 20) + '</summary><div>' + FILTROS.filter(function (c) { return base.some(function (x) { return valorF(x, c[0]); }); }).map(function (c) {
+    var v = Array.from(new Set(base.filter(function (a) { return pasaF(F, a, c[0]); }).map(function (a) { return valorF(a, c[0]); }).concat(F[c[0]] || []).filter(Boolean))).sort(function (a, b) { return a.localeCompare(b, 'es', { numeric: true }); });
+    return '<label class="c"><span>' + c[1] + '</span><select data-k="' + c[0] + '"' + (F[c[0]] ? ' class="puesto"' : '') + '>' + opc([['', c[2]]].concat(v.map(function (x) { return [x, bonito(x, c[0])]; })), F[c[0]] || '') + '</select></label>';
+  }).join('') + (n ? '<button type="button" class="enl" data-q>Quitar filtros</button>' : '') + '</div></details>';
+  $$('select', el).forEach(function (s) { s.onchange = function () { F[s.dataset.k] = s.value; filtros(el, F, base, cambia); cambia(); }; });
+  if ($('[data-q]', el)) $('[data-q]', el).onclick = function () { FILTROS.forEach(function (c) { F[c[0]] = ''; }); filtros(el, F, base, cambia); cambia(); };
+}
+
+/* ---- páginas ---- */
+function paginas(total, por, pag) {
+  var n = Math.ceil(total / por); if (n < 2) return ''; var v = [0, n - 1, pag - 1, pag, pag + 1].filter(function (x, i, l) { return x >= 0 && x < n && l.indexOf(x) === i; }).sort(function (a, b) { return a - b; }), o = '', u = -1;
+  v.forEach(function (x) { if (x - u > 1) o += '<span>…</span>'; o += '<button data-p="' + x + '"' + (x === pag ? ' aria-current="page"' : '') + '>' + (x + 1) + '</button>'; u = x; });
+  return '<nav class="pags" aria-label="Páginas"><button data-p="' + (pag - 1) + '"' + (pag ? '' : ' disabled') + ' aria-label="Página anterior" class="ant">' + ico('sig', 20) + '</button>' + o + '<button data-p="' + (pag + 1) + '"' + (pag < n - 1 ? '' : ' disabled') + ' aria-label="Página siguiente">' + ico('sig', 20) + '</button></nav>';
+}
+function copiar(t, m) { return navigator.clipboard.writeText(t).then(function () { avisar(m || 'Copiado.'); return true; }, function () { avisar('No se pudo copiar.', 'mal'); return false; }); }
+function hoyMas(n, habil) { var d = new Date(); d.setDate(d.getDate() + n); while (habil && (d.getDay() === 0 || d.getDay() === 6)) d.setDate(d.getDate() + 1); return d.toLocaleDateString('sv'); }
+
 /* ---- guías de ejemplo: de hoy hasta hace tres meses ---- */
 function sembrar() {
   if (caja.lee('sembrado', 0)) return; caja.pon('sembrado', 1);
   var hoy = Date.now(), ADM = { rol: 'guias', nombre: 'César Izquierdo (ejemplo)' };
   var L = [['CRE004', 92, 'Habladores Black Friday', 1, 'EsEs*'], ['CRE032', 92, 'Habladores Black Friday', 1, 'Es*'], ['JAP026', 92, 'Habladores Black Friday', 1, 'Es*'], ['ORV031', 33, 'Mueble exhibidor SMC', 2, 'EsEs*'], ['CRE012', 33, 'POP Tundra', 1, 'Es*'], ['MOTZ001', 33, 'Rompetráfico Tundra', 1, 'Es*'],
-    ['CRE003', 6, 'Mueble exhibidor SMC', 3, 'Es*'], ['MOTZ016', 5, 'POP SMC y Tundra', 1, 'EsEs*'], ['ORV003', 5, 'POP Tundra y SMC', 1, 'EsE'], ['PMN005', 5, 'POP SMC y Tundra', 1, 'Es'], ['JAP031', 4, 'Habladores y vibrines', 2, 'Es-'], ['CRE047', 3, 'Mueble exhibidor SMC', 2, 'EsEs*'], ['MOTZ010', 2, 'Rompetráfico Tundra', 1, 'Es*'], ['ORV066', 2, 'POP Tundra y SMC', 1, 'Es'], ['CRE028', 1, 'Banderines Tundra', 1, 'Es'], ['JAP060', 1, 'POP SMC', 1, 'EsEs'], ['MOTZ014', 1, 'POP Tundra', 2, 'Es'], ['CRE012', 0, 'Mueble exhibidor SMC', 2, 'E'], ['ORV040', 0, 'POP Tundra y SMC', 1, '']];
+    ['CRE003', 6, 'Mueble exhibidor SMC', 3, 'Es*'], ['MOTZ016', 5, 'POP SMC y Tundra', 1, 'EsEs*'], ['ORV003', 5, 'POP Tundra y SMC', 1, 'EsE'], ['PMN005', 5, 'POP SMC y Tundra', 1, 'Es'], ['JAP031', 4, 'Habladores y vibrines', 2, 'Es-'], ['CRE047', 3, 'Mueble exhibidor SMC', 2, 'EsEs*'], ['MOTZ010', 2, 'Rompetráfico Tundra', 1, 'Es*'], ['ORV066', 2, 'POP Tundra y SMC', 1, 'Es'], ['CRE028', 1, 'Banderines Tundra', 1, 'Es'], ['JAP060', 1, 'POP SMC', 1, 'EsEs'], ['MOTZ014', 1, 'POP Tundra', 2, 'Es'], ['CRE012', 0, 'Mueble exhibidor SMC', 2, 'E'], ['ORV040', 0, 'POP Tundra y SMC', 1, ''], ['CRE031', 0, 'Mueble exhibidor SMC', 2, '', 'P']];
   L.forEach(function (x) {
     var t = hoy - x[1] * DIA - (x[1] ? 24 : 1) * 36e5 * .3, reloj = function () { return new Date(Math.min(t, hoy)).toISOString(); };
-    var g = procesar(bdLocal, 'crear', { lote: 'Ejemplo', items: [{ cod: x[0], contenido: x[2], bultos: x[3], fragil: /Mueble/.test(x[2]) }] }, ctxPrueba(ADM, reloj)).guias[0], sede = 'GYE';
+    var g = procesar(bdLocal, 'crear', { lote: 'Ejemplo', origen: x[5] === 'P' ? { t: 'PROV', ced: 'GYE', dia: hoyMas(1, true), hora: '10:00', prov: 'Muebles Ejemplo', placa: 'GAA-0000', gente: [{ n: 'Persona de ejemplo', c: '0900000000' }] } : { t: 'JTM', dia: x[1] ? new Date(t).toLocaleDateString('sv') : hoyMas(1, true), quien: 'César Izquierdo' }, items: [{ cod: x[0], contenido: x[2], bultos: x[3], fragil: /Mueble/.test(x[2]) }] }, ctxPrueba(ADM, reloj)).guias[0], sede = 'GYE';
     x[4].split('').forEach(function (p, i) {
       t += (x[1] ? [2, 3, 10, 4, 3][i] : .1) * 36e5;
       if (p === '*' || p === '-') { g = bdLocal.guia(g.n); procesar(bdLocal, 'recibir', { codigo: g.n, llegaron: p === '-' ? 1 : g.bultos, foto: 'data:image/jpeg;base64,AAAA' }, ctxPrueba({ rol: 'agencia', cod: g.cod, agencia: g.agencia, nombre: 'Jefe de agencia (ejemplo)' }, reloj)); g = bdLocal.guia(g.n); g.fotos.forEach(function (f) { caja.quita(f); }); g.fotos = ['ejemplo']; bdLocal.guardar([g]); return; }

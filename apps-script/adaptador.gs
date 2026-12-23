@@ -7,7 +7,7 @@ const CAB_E = ['Fecha', 'Guía', 'Movimiento', 'Bulto(s)', 'Quién', 'Acceso', '
 const HOJA_H = 'Histórico', DIAS_ACTIVA = 45;
 const HOJA_U = 'Personas', CAB_U = ['correo', 'nombre', 'rol'];
 const PROPS = PropertiesService.getScriptProperties();
-const ZONA = 'America/Guayaquil';
+const ZONA = 'America/Guayaquil', URL_RUTA = 'https://cdizquierdoc-hub.github.io/ruta/', RESERVA = 30;   // RESERVA: correos del día que se guardan para los códigos de entrada
 
 function onOpen() { SpreadsheetApp.getUi().createMenu('RUTA').addItem('Configurar', 'configurar').addToUi(); }
 function configurar() {
@@ -20,8 +20,10 @@ function configurar() {
     h.setFrozenRows(1);
   });
   [HOJA_G, HOJA_H].forEach(h => ss.getSheetByName(h).hideColumns(CAB_G.length));
-  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'archivar').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.getProjectTriggers().filter(t => ['archivar', 'avisosNuevos', 'resumenDiario'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('archivar').timeBased().everyDays(1).atHour(3).create();
+  ScriptApp.newTrigger('avisosNuevos').timeBased().everyMinutes(15).create();
+  ScriptApp.newTrigger('resumenDiario').timeBased().everyDays(1).atHour(7).inTimezone(ZONA).create();
   if (!PROPS.getProperty('CARPETA')) PROPS.setProperty('CARPETA', DriveApp.createFolder('RUTA · Fotos de entrega').getId());
   if (!PROPS.getProperty('SECRETO')) PROPS.setProperties({ SECRETO: azar_(40), BODEGA_GYE: azar_(16), BODEGA_UIO: azar_(16) });
   const u = ss.getSheetByName(HOJA_U), yo = Session.getEffectiveUser().getEmail().toLowerCase();
@@ -41,6 +43,26 @@ function archivar() {
     anexar_(h, pasa.filter(r => !ya.has(String(r[0])))); SpreadsheetApp.flush();   // primero se copia; solo después se retira
     a.getRange(2, 1, u - 1, N).clearContent(); anexar_(a, queda); SpreadsheetApp.flush();
   } finally { c.releaseLock(); }
+}
+/* Correos al supervisor de transporte. Lo nuevo se junta cada 15 minutos para no llenarle el buzón. */
+function supervisores_() { try { return (JSON.parse(PROPS.getProperty('AJUSTES') || '{}').equipo || []).filter(p => p.sup).map(p => p.correo); } catch (e) { return []; } }
+function mandar_(para, asunto, texto) {
+  if (!para.length || MailApp.getRemainingDailyQuota() < RESERVA + para.length) return false;
+  MailApp.sendEmail({ to: para.join(','), name: 'RUTA Cresa', subject: asunto, body: texto + '\n\n\nVer todo lo pendiente: ' + URL_RUTA + 'transporte.html' }); return true;
+}
+function avisosNuevos() {
+  if (!PROPS.getProperty('AVISOS')) return;
+  const c = LockService.getScriptLock(); c.waitLock(25000);
+  try {
+    const ids = JSON.parse(PROPS.getProperty('AVISOS') || '[]'), para = supervisores_(); if (!ids.length) return;
+    const P = pendientes(abrirBd_().guias().filter(g => g.estado === 'GEN' && ids.indexOf(g.li || g.n) >= 0)), n = P.recoger.length + P.proveedor.length;
+    if (!n || !para.length || mandar_(para, 'RUTA: ' + cuantos(n, 'envío nuevo', 'envíos nuevos') + ' para transporte', textoPendientes(P))) PROPS.deleteProperty('AVISOS');
+  } finally { c.releaseLock(); }
+}
+function resumenDiario() {
+  if (+Utilities.formatDate(new Date(), ZONA, 'u') > 5) return;
+  const P = pendientes(abrirBd_().guias()), n = Object.keys(P).reduce((a, k) => a + P[k].length, 0);
+  if (n) mandar_(supervisores_(), 'RUTA: ' + cuantos(n, 'envío pendiente', 'envíos pendientes') + ' de transporte hoy', textoPendientes(P));
 }
 function anexar_(h, filas) { if (!filas.length) return; const r0 = h.getLastRow() + 1, r1 = r0 + filas.length - 1; if (r1 > h.getMaxRows()) h.insertRowsAfter(h.getMaxRows(), r1 - h.getMaxRows() + 200); h.getRange(r0, 1, filas.length, filas[0].length).setNumberFormat('@').setValues(filas); }
 function azar_(n) { const abc = 'abcdefghjkmnpqrstuvwxyz23456789'; let s = ''; while (s.length < n) Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid()).forEach(h => { const v = (h + 256) % 256; if (v < 248 && s.length < n) s += abc[v % 31]; }); return s; }
@@ -75,6 +97,7 @@ function abrirBd_() {
     claves: () => ({ GYE: PROPS.getProperty('BODEGA_GYE'), UIO: PROPS.getProperty('BODEGA_UIO') }), guardarClave: (s, k) => PROPS.setProperty('BODEGA_' + s, k),
     pref: co => { try { return JSON.parse(PROPS.getProperty('PREF_' + co) || '{}'); } catch (e) { return {}; } }, guardarPref: (co, o) => PROPS.setProperty('PREF_' + co, JSON.stringify(o)),
     ajustes: () => { try { return JSON.parse(PROPS.getProperty('AJUSTES') || '{}'); } catch (e) { return {}; } },
+    pideAviso: id => { const l = JSON.parse(PROPS.getProperty('AVISOS') || '[]'); l.push(id); PROPS.setProperty('AVISOS', JSON.stringify(l.slice(-500))); },
     guardarAjustes: o => PROPS.setProperty('AJUSTES', JSON.stringify(o)),
     guardarFoto: (n, url) => DriveApp.getFolderById(PROPS.getProperty('CARPETA')).createFile(Utilities.newBlob(Utilities.base64Decode(url.split(',')[1]), 'image/jpeg', 'Guia ' + mostrarNumero(n) + ' ' + Utilities.formatDate(new Date(), ZONA, 'yyyy-MM-dd HHmm') + '.jpg')).getId(),
     leerFoto: id => 'data:image/jpeg;base64,' + Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes())

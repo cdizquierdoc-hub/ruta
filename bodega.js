@@ -20,6 +20,7 @@ function vista() {
   $('#bc').onclick = camara; if (B.camOn) camara(); if ($('#pr')) $('#pr').onclick = simular; estado();
 }
 function camara() {
+  ponerInicio(function () { apagarCamara(); B.camOn = false; vista(); });
   $('.vis').hidden = false; $('#bc').hidden = true; B.camOn = true;
   encenderCamara($('video'), leido).catch(function () { apagarCamara(); B.camOn = false; if ($('.vis')) { $('.vis').hidden = true; $('#bc').hidden = false; } avisar('No se pudo usar la cámara. Permite la cámara en el navegador.', 'mal'); });
   try { navigator.wakeLock.request('screen').catch(function () { }); } catch (e) { /* sin bloqueo de pantalla */ }

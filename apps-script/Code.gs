@@ -7,7 +7,7 @@ const CAB_E = ['Fecha', 'Guía', 'Movimiento', 'Bulto(s)', 'Quién', 'Acceso', '
 const HOJA_H = 'Histórico', DIAS_ACTIVA = 45;
 const HOJA_U = 'Personas', CAB_U = ['correo', 'nombre', 'rol'];
 const PROPS = PropertiesService.getScriptProperties();
-const ZONA = 'America/Guayaquil';
+const ZONA = 'America/Guayaquil', URL_RUTA = 'https://cdizquierdoc-hub.github.io/ruta/', RESERVA = 30;   // RESERVA: correos del día que se guardan para los códigos de entrada
 
 function onOpen() { SpreadsheetApp.getUi().createMenu('RUTA').addItem('Configurar', 'configurar').addToUi(); }
 function configurar() {
@@ -20,8 +20,10 @@ function configurar() {
     h.setFrozenRows(1);
   });
   [HOJA_G, HOJA_H].forEach(h => ss.getSheetByName(h).hideColumns(CAB_G.length));
-  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'archivar').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.getProjectTriggers().filter(t => ['archivar', 'avisosNuevos', 'resumenDiario'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('archivar').timeBased().everyDays(1).atHour(3).create();
+  ScriptApp.newTrigger('avisosNuevos').timeBased().everyMinutes(15).create();
+  ScriptApp.newTrigger('resumenDiario').timeBased().everyDays(1).atHour(7).inTimezone(ZONA).create();
   if (!PROPS.getProperty('CARPETA')) PROPS.setProperty('CARPETA', DriveApp.createFolder('RUTA · Fotos de entrega').getId());
   if (!PROPS.getProperty('SECRETO')) PROPS.setProperties({ SECRETO: azar_(40), BODEGA_GYE: azar_(16), BODEGA_UIO: azar_(16) });
   const u = ss.getSheetByName(HOJA_U), yo = Session.getEffectiveUser().getEmail().toLowerCase();
@@ -41,6 +43,26 @@ function archivar() {
     anexar_(h, pasa.filter(r => !ya.has(String(r[0])))); SpreadsheetApp.flush();   // primero se copia; solo después se retira
     a.getRange(2, 1, u - 1, N).clearContent(); anexar_(a, queda); SpreadsheetApp.flush();
   } finally { c.releaseLock(); }
+}
+/* Correos al supervisor de transporte. Lo nuevo se junta cada 15 minutos para no llenarle el buzón. */
+function supervisores_() { try { return (JSON.parse(PROPS.getProperty('AJUSTES') || '{}').equipo || []).filter(p => p.sup).map(p => p.correo); } catch (e) { return []; } }
+function mandar_(para, asunto, texto) {
+  if (!para.length || MailApp.getRemainingDailyQuota() < RESERVA + para.length) return false;
+  MailApp.sendEmail({ to: para.join(','), name: 'RUTA Cresa', subject: asunto, body: texto + '\n\n\nVer todo lo pendiente: ' + URL_RUTA + 'transporte.html' }); return true;
+}
+function avisosNuevos() {
+  if (!PROPS.getProperty('AVISOS')) return;
+  const c = LockService.getScriptLock(); c.waitLock(25000);
+  try {
+    const ids = JSON.parse(PROPS.getProperty('AVISOS') || '[]'), para = supervisores_(); if (!ids.length) return;
+    const P = pendientes(abrirBd_().guias().filter(g => g.estado === 'GEN' && ids.indexOf(g.li || g.n) >= 0)), n = P.recoger.length + P.proveedor.length;
+    if (!n || !para.length || mandar_(para, 'RUTA: ' + cuantos(n, 'envío nuevo', 'envíos nuevos') + ' para transporte', textoPendientes(P))) PROPS.deleteProperty('AVISOS');
+  } finally { c.releaseLock(); }
+}
+function resumenDiario() {
+  if (+Utilities.formatDate(new Date(), ZONA, 'u') > 5) return;
+  const P = pendientes(abrirBd_().guias()), n = Object.keys(P).reduce((a, k) => a + P[k].length, 0);
+  if (n) mandar_(supervisores_(), 'RUTA: ' + cuantos(n, 'envío pendiente', 'envíos pendientes') + ' de transporte hoy', textoPendientes(P));
 }
 function anexar_(h, filas) { if (!filas.length) return; const r0 = h.getLastRow() + 1, r1 = r0 + filas.length - 1; if (r1 > h.getMaxRows()) h.insertRowsAfter(h.getMaxRows(), r1 - h.getMaxRows() + 200); h.getRange(r0, 1, filas.length, filas[0].length).setNumberFormat('@').setValues(filas); }
 function azar_(n) { const abc = 'abcdefghjkmnpqrstuvwxyz23456789'; let s = ''; while (s.length < n) Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid()).forEach(h => { const v = (h + 256) % 256; if (v < 248 && s.length < n) s += abc[v % 31]; }); return s; }
@@ -75,6 +97,7 @@ function abrirBd_() {
     claves: () => ({ GYE: PROPS.getProperty('BODEGA_GYE'), UIO: PROPS.getProperty('BODEGA_UIO') }), guardarClave: (s, k) => PROPS.setProperty('BODEGA_' + s, k),
     pref: co => { try { return JSON.parse(PROPS.getProperty('PREF_' + co) || '{}'); } catch (e) { return {}; } }, guardarPref: (co, o) => PROPS.setProperty('PREF_' + co, JSON.stringify(o)),
     ajustes: () => { try { return JSON.parse(PROPS.getProperty('AJUSTES') || '{}'); } catch (e) { return {}; } },
+    pideAviso: id => { const l = JSON.parse(PROPS.getProperty('AVISOS') || '[]'); l.push(id); PROPS.setProperty('AVISOS', JSON.stringify(l.slice(-500))); },
     guardarAjustes: o => PROPS.setProperty('AJUSTES', JSON.stringify(o)),
     guardarFoto: (n, url) => DriveApp.getFolderById(PROPS.getProperty('CARPETA')).createFile(Utilities.newBlob(Utilities.base64Decode(url.split(',')[1]), 'image/jpeg', 'Guia ' + mostrarNumero(n) + ' ' + Utilities.formatDate(new Date(), ZONA, 'yyyy-MM-dd HHmm') + '.jpg')).getId(),
     leerFoto: id => 'data:image/jpeg;base64,' + Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes())
@@ -116,14 +139,16 @@ function doPost(e) {
  *   guias    crea, imprime y consulta. No escanea ni recibe ni configura.
  *   admin    una sola persona. Configura agencias, personas y equipos de bodega. Tampoco escanea ni recibe.
  *   bodega   solo escanea, y solo en su CEDIS. El sistema decide si llega o sale.
+ *   transporte  el supervisor. Solo mira lo pendiente; no crea, no escanea y no recibe.
  *   agencia  solo recibe guías dirigidas a su agencia, con foto. */
+var VER = 2;   // sube cuando las pantallas necesitan un servidor nuevo
 var SEDES = { GYE: 'Guayaquil', UIO: 'Quito' };
 var PROVINCIAS = ['AZUAY', 'BOLÍVAR', 'CAÑAR', 'CARCHI', 'CHIMBORAZO', 'COTOPAXI', 'EL ORO', 'ESMERALDAS', 'GALÁPAGOS', 'GUAYAS', 'IMBABURA',
   'LOJA', 'LOS RÍOS', 'MANABÍ', 'MORONA SANTIAGO', 'NAPO', 'ORELLANA', 'PASTAZA', 'PICHINCHA', 'SANTA ELENA',
   'SANTO DOMINGO DE LOS TSÁCHILAS', 'SUCUMBÍOS', 'TUNGURAHUA', 'ZAMORA CHINCHIPE'];
 var AJUSTES_BASE = { diasAlerta: 3, area: '' };
 var CAMPOS_AGENCIA = ['codigo', 'nombre', 'anterior', 'cadena', 'ciudad', 'provincia', 'sector', 'direccion', 'referencia', 'jefe', 'telefono', 'correo', 'zona'];
-var DIA = 864e5, DURA = { agencia: 90 * DIA, guias: 30 * DIA, admin: 7 * DIA, bodega: 400 * DIA };
+var DIA = 864e5, DURA = { agencia: 90 * DIA, guias: 30 * DIA, transporte: 30 * DIA, admin: 7 * DIA, bodega: 400 * DIA };
 
 function sinTildes(s) { return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim(); }
 function recorta(s, n) { return String(s == null ? '' : s).replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, n); }
@@ -191,6 +216,45 @@ function deshacerBodega(g, id) {
   g.mov = g.mov.filter(function (m) { return m.b.length; }); g.ult = null; recalcula(g); return true;
 }
 
+/* ---- cómo llega el envío al CEDIS: lo recoge transporte en JTM, o lo lleva el proveedor ---- */
+function limpiaOrigen(o) {
+  if (!o || (o.t !== 'JTM' && o.t !== 'PROV')) return { mal: 'Elige si se recoge en JTM o lo lleva el proveedor.' };
+  var x = { t: o.t, ced: o.t === 'PROV' && SEDES[o.ced] ? o.ced : 'GYE', dia: /^\d{4}-\d\d-\d\d$/.test(o.dia || '') ? o.dia : '', hora: /^\d\d:\d\d$/.test(o.hora || '') ? o.hora : '' };
+  if (!x.dia) return { mal: 'Falta el día.' };
+  if (o.t === 'JTM') { x.quien = recorta(o.quien, 80); return { org: x }; }
+  x.prov = recorta(o.prov, 80); x.placa = recorta(o.placa, 12).toUpperCase(); x.gente = (Array.isArray(o.gente) ? o.gente : []).slice(0, 12).map(function (p) { return { n: recorta(p && p.n, 80), c: recorta(p && p.c, 20) }; }).filter(function (p) { return p.n || p.c; });
+  if (!x.prov) return { mal: 'Falta el nombre del proveedor.' };
+  if (!x.gente.length || x.gente.some(function (p) { return !p.n || p.c.length < 6; })) return { mal: 'Cada persona que entra necesita nombre y cédula.' };
+  return { org: x };
+}
+/* Las cédulas solo sirven para el permiso: al llegar a bodega se borran, y otros usuarios nunca las ven */
+function sinCedulas(g) { if (!g.org || !g.org.gente) return g; var k = JSON.parse(JSON.stringify(g)); k.org.gente = k.org.gente.map(function (p) { return { n: p.n }; }); return k; }
+/* Lo que transporte tiene pendiente, agrupado por envío */
+var PEND = { recoger: 'Por recoger en JTM', proveedor: 'Los trae el proveedor', bodega: 'En bodega, por enviar', camino: 'En camino' };
+function pendientes(gs) {
+  var o = { recoger: [], proveedor: [], bodega: [], camino: [] }, ix = {};
+  gs.forEach(function (g) {
+    if (g.estado === 'ANU' || g.fin) return; var k = g.estado === 'GEN' ? (g.org && g.org.t === 'PROV' ? 'proveedor' : 'recoger') : g.estado[0] === 'E' ? 'bodega' : 'camino', c = k + (g.li || g.n) + (k === 'bodega' || k === 'camino' ? g.estado : '');
+    if (!ix[c]) { ix[c] = { id: g.li || g.n, org: g.org || null, estado: g.estado, fecha: g.fecha, mod: g.mod, contenido: g.contenido, remitente: g.remitente, area: g.area, correo: g.creoCorreo, bultos: 0, guias: [] }; o[k].push(ix[c]); }
+    var e = ix[c]; e.guias.push(g); e.bultos += g.bultos; if (e.contenido !== g.contenido) e.contenido = 'Contenidos distintos'; if (g.mod < e.mod) e.mod = g.mod;
+  });
+  Object.keys(o).forEach(function (k) { o[k].sort(function (a, b) { var x = (a.org && a.org.dia) || a.fecha, y = (b.org && b.org.dia) || b.fecha; if (k === 'bodega' || k === 'camino') { x = a.mod; y = b.mod; } return x < y ? -1 : x > y ? 1 : 0; }); });
+  return o;
+}
+var DIAS_S = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'], MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+function diaLargo(d) { var p = String(d).split('-'), f = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])); return DIAS_S[f.getUTCDay()] + ' ' + (+p[2]) + ' de ' + MESES_L[+p[1] - 1]; }
+function cuantos(n, a, b) { return n + ' ' + (n === 1 ? a : b); }
+function destinos(gs) { if (gs.length <= 6) return gs.map(function (g) { return g.agencia + ' (' + g.ciudad + ')'; }).join(', '); var c = {}; gs.forEach(function (g) { var k = g.cadena || 'Otras'; c[k] = (c[k] || 0) + 1; }); return Object.keys(c).sort().map(function (k) { return k + ' ' + c[k]; }).join(', '); }
+function textoEnvio(e, k) {
+  var o = e.org, l = ['• ' + e.contenido + ': ' + cuantos(e.guias.length, 'guía', 'guías') + ', ' + cuantos(e.bultos, 'bulto', 'bultos')];
+  if (o && e.estado === 'GEN') l.push('  ' + (o.t === 'JTM' ? 'Recoger en JTM' : o.prov + ' lo lleva al CEDIS ' + SEDES[o.ced]) + ' el ' + diaLargo(o.dia) + (o.hora ? ', desde las ' + o.hora : ''));
+  if (o && o.t === 'PROV' && e.estado === 'GEN') l.push('  Entran: ' + o.gente.map(function (p) { return p.n + (p.c ? ' (C.I. ' + p.c + ')' : ''); }).join(', ') + '. Placa: ' + (o.placa || 'por confirmar'));
+  if (k === 'bodega' || k === 'camino') l.push('  ' + nombrePaso(e.estado));
+  l.push('  Destino: ' + destinos(e.guias)); l.push('  Pide: ' + e.remitente + (e.area ? ' (' + e.area + ')' : '') + (e.correo ? ', ' + e.correo : '')); return l.join('\n');
+}
+function textoPendientes(P) { return Object.keys(PEND).filter(function (k) { return P[k].length; }).map(function (k) { return PEND[k].toUpperCase() + ' (' + P[k].length + ')\n' + P[k].slice(0, 30).map(function (e) { return textoEnvio(e, k); }).join('\n\n') + (P[k].length > 30 ? '\n\nY ' + (P[k].length - 30) + ' más en RUTA.' : ''); }).join('\n\n\n'); }
+function equipoDe(bd) { return bd.ajustes().equipo || []; }
+
 /* ---- sesiones firmadas: nadie puede cambiarse el rol desde el navegador ---- */
 function hacerSesion(ctx, tipo, id, extra) { var c = tipo + '~' + id + '~' + (Date.parse(ctx.ahora()) + DURA[tipo]); return c + '~' + ctx.firma(c + '~' + (extra || '')); }
 function quienEs(bd, ctx) {
@@ -201,10 +265,11 @@ function quienEs(bd, ctx) {
   if (ctx.firma(c + '~') !== p[3]) return null;
   return persona(bd, p[0], p[1]);   // si le quitan el correo de la lista, deja de entrar al instante
 }
-function portalDe(p) { return p === 'agencia' || p === 'admin' ? p : 'guias'; }
+function portalDe(p) { return p === 'agencia' || p === 'admin' || p === 'transporte' ? p : 'guias'; }
 function persona(bd, portal, correo) {
   if (portal === 'agencia') { var a = bd.agencias().filter(function (x) { return x.correo && x.correo.toLowerCase() === correo; })[0]; return a ? { rol: 'agencia', cod: a.codigo, agencia: a.nombre, ciudad: a.ciudad, nombre: a.jefe || 'Jefe de agencia', correo: correo } : null; }
   if (portal === 'guias') { var u = bd.usuarios().filter(function (x) { return x.correo.toLowerCase() === correo; })[0]; return u ? { rol: u.rol === 'admin' ? 'admin' : 'guias', nombre: u.nombre, correo: correo } : null; }
+  if (portal === 'transporte') { var tr = equipoDe(bd).filter(function (y) { return y.sup && y.correo === correo; })[0]; return tr ? { rol: 'transporte', nombre: tr.nombre, correo: correo } : null; }
   if (portal === 'admin') { var x = bd.usuarios().filter(function (y) { return y.rol === 'admin' && y.correo.toLowerCase() === correo; })[0]; return x ? { rol: 'admin', nombre: x.nombre, correo: correo } : null; }
   return null;
 }
@@ -256,7 +321,7 @@ function procesar(bd, accion, d, ctx) {
         lista.forEach(function (g) {
           if (!c.lote && ev.id && g.ult && g.ult.id === ev.id) { r = { ok: true, codigo: 'ok', paso: g.ult.p }; ult = g; return; }   // reenvío del mismo escaneo
           var k = JSON.parse(JSON.stringify(g)); r = aplicarBodega(k, ev); ult = r.ok ? k : g;
-          if (r.ok) { hechas++; cam[k.n] = k; bit.push([f, k.n, nombrePaso(r.paso), r.bultos.join(', '), yo.nombre, 'bodega ' + yo.sede, k.ciudad, k.agencia, c.lote ? 'Con hoja de entrega' : '']); }
+          if (r.ok) { if (k.org && k.org.gente) k = sinCedulas(k); ult = k; hechas++; cam[k.n] = k; bit.push([f, k.n, nombrePaso(r.paso), r.bultos.join(', '), yo.nombre, 'bodega ' + yo.sede, k.ciudad, k.agencia, c.lote ? 'Con hoja de entrega' : '']); }
         });
         if (c.lote) res.push(hechas ? { id: e.id, ok: true, codigo: 'lote', paso: 'E_' + yo.sede, guias: hechas } : { id: e.id, ok: false, codigo: 'repetida', mensaje: 'Ya había llegado. Al cargar el camión, escanea cada bulto.' });
         else res.push({ id: e.id, ok: r.ok, codigo: r.codigo, paso: r.paso, mensaje: r.mensaje, guia: { n: ult.n, ciudad: ult.ciudad, agencia: ult.agencia, bultos: ult.bultos, bulto: c.b, fragil: ult.fragil } });
@@ -300,9 +365,16 @@ return { ok: true, yo: yo, vienen: bd.guias().filter(function (g) { return g.cod
     return no('permiso', 'La agencia solo confirma lo que recibe.');
   }
 
+  /* ========== TRANSPORTE (supervisor): solo mira ========== */
+  if (yo.rol === 'transporte') {
+    if (accion === 'datos') return { ok: true, ver: VER, yo: yo, dias: Object.assign({}, AJUSTES_BASE, bd.ajustes()).diasAlerta, guias: bd.guias().filter(function (g) { return g.estado !== 'ANU' && !g.fin; }).map(function (g) { var o = {}; ['n', 'li', 'lote', 'fecha', 'mod', 'agencia', 'cadena', 'ciudad', 'provincia', 'contenido', 'bultos', 'fragil', 'obs', 'remitente', 'area', 'creoCorreo', 'estado', 'org', 'nov'].forEach(function (c) { o[c] = g[c]; }); return o; }) };
+    return no('permiso', 'El supervisor solo consulta lo pendiente.');
+  }
+
   /* ========== GUÍAS ========== */
+  function visible(g) { return g.creoCorreo === (yo.correo || '') ? g : sinCedulas(g); }
   var admin = yo.rol === 'admin';
-  if (accion === 'datos') { return { ok: true, yo: yo, guias: bd.guias(), agencias: bd.agencias(), ajustes: Object.assign({}, AJUSTES_BASE, bd.ajustes()), pref: bd.pref(yo.correo || '') }; }
+  if (accion === 'datos') { return { ok: true, ver: VER, yo: yo, guias: bd.guias().map(visible), agencias: bd.agencias(), ajustes: Object.assign({}, AJUSTES_BASE, bd.ajustes()), pref: bd.pref(yo.correo || '') }; }
   if (accion === 'historial') {   // todo lo que se ha enviado, sin límite de antigüedad
     var de = Date.parse(d.desde) || 0, ha = Date.parse(d.hasta) || Infinity, T = sinTildes(d.q).split(' ').filter(Boolean), nu = String(d.q || '').replace(/\D/g, ''), tot = 0, sal = [];
     bd.todas().forEach(function (g) {
@@ -311,7 +383,7 @@ return { ok: true, yo: yo, vienen: bd.guias().filter(function (g) { return g.cod
       tot++; sal.push(g);
     });
     sal.sort(function (a, b) { return a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0; });
-    return { ok: true, total: tot, guias: sal.slice(0, 1500) };
+    return { ok: true, total: tot, guias: sal.slice(0, 5000).map(visible) };
   }
   if (accion === 'preferencias') {
     var pf = d.pref || {}, op = { nombre: recorta(pf.nombre, 60), area: recorta(pf.area, 80), cadena: recorta(pf.cadena, 40), contenido: recorta(pf.contenido, 300), formato: pf.formato === '10x15' ? '10x15' : 'a4' };
@@ -324,28 +396,30 @@ return { ok: true, yo: yo, vienen: bd.guias().filter(function (g) { return g.cod
     if (items.length > 500) return no('muchas', 'Máximo 500 guías por envío.');
     items.forEach(function (x, i) { if (!ag[x.cod] || !recorta(x.contenido, 300) || !(+x.bultos >= 1 && +x.bultos <= 99 && +x.bultos % 1 === 0)) malos.push(i + 1); });
     if (malos.length) return no('datos', 'Faltan datos en la(s) fila(s) ' + malos.slice(0, 10).join(', ') + '.');
+    var lo = d.origen ? limpiaOrigen(d.origen) : { org: null }; if (lo.mal) return no('origen', lo.mal);
     var anio = ahora.slice(0, 4), sec = bd.reservar(anio, items.length), aj = Object.assign({}, AJUSTES_BASE, bd.ajustes()), li = items.length > 1 ? numeroGuia(anio, sec) : '';
     var gs = items.map(function (x, i) {
       var a = ag[x.cod];   // la dirección sale del directorio, no de lo que mande el navegador
       return { n: numeroGuia(anio, sec + i), t: ctx.azar(8), li: li, lote: recorta(d.lote, 60), fecha: ahora, mod: ahora, cod: a.codigo, agencia: a.nombre, cadena: a.cadena || '', ciudad: a.ciudad, provincia: a.provincia, sector: a.sector || '',
         direccion: a.direccion || '', referencia: a.referencia || '', jefe: a.jefe || '', telefono: a.telefono || '', contenido: recorta(x.contenido, 300), bultos: +x.bultos, fragil: !!x.fragil, obs: recorta(x.obs, 300),
-        remitente: recorta(x.remitente, 60) || yo.nombre, creo: yo.nombre, creoCorreo: yo.correo || '', area: recorta(x.area, 80) || aj.area, estado: 'GEN', mov: [], fin: null, fotos: [], nov: null };
+        remitente: recorta(x.remitente, 60) || yo.nombre, creo: yo.nombre, creoCorreo: yo.correo || '', area: recorta(x.area, 80) || aj.area, org: lo.org, estado: 'GEN', mov: [], fin: null, fotos: [], nov: null };
     });
     bd.guardar(gs); bd.bitacora(gs.map(function (g) { return [ahora, g.n, 'Guía creada', g.bultos, yo.nombre, yo.correo || '', g.ciudad, g.agencia, g.contenido]; }));
+    if (lo.org && bd.pideAviso && equipoDe(bd).some(function (p) { return p.sup; })) bd.pideAviso(li || gs[0].n);
     return { ok: true, guias: gs };
   }
   if (accion === 'anular') {
     var gx = bd.guia(d.n); if (!gx) return no('no_existe', 'No existe esa guía.');
     if (gx.estado !== 'GEN') return no('movida', 'Esa guía ya se movió o ya está cerrada. No se puede anular.');
-    gx.estado = 'ANU'; gx.mod = ahora; gx.anulo = yo.nombre; bd.guardar([gx]); anota(gx, 'Anulada'); return { ok: true, guia: gx };
+    gx.estado = 'ANU'; gx.mod = ahora; gx.anulo = yo.nombre; bd.guardar([gx]); anota(gx, 'Anulada'); return { ok: true, guia: visible(gx) };
   }
   if (accion === 'resolver') {
     var gr = bd.guia(d.n); if (!gr || !gr.nov) return no('no_existe', 'Esa guía no tiene novedad.');
-    var tx = gr.nov.t; gr.nov = null; gr.mod = ahora; bd.guardar([gr]); anota(gr, 'Novedad resuelta', '', '', tx + '. ' + recorta(d.nota, 200)); return { ok: true, guia: gr };
+    var tx = gr.nov.t; gr.nov = null; gr.mod = ahora; bd.guardar([gr]); anota(gr, 'Novedad resuelta', '', '', tx + '. ' + recorta(d.nota, 200)); return { ok: true, guia: visible(gr) };
   }
 
   if (!admin) return no('permiso', 'Esto solo lo puede hacer el administrador.');
-  if (accion === 'config') return { ok: true, yo: yo, agencias: bd.agencias(), usuarios: bd.usuarios(), claves: bd.claves(), ajustes: Object.assign({}, AJUSTES_BASE, bd.ajustes()) };
+  if (accion === 'config') return { ok: true, ver: VER, yo: yo, agencias: bd.agencias(), usuarios: bd.usuarios(), claves: bd.claves(), ajustes: Object.assign({}, AJUSTES_BASE, bd.ajustes()) };
   if (accion === 'agencias') {
     var vis = {}, dup = '', ags = (d.agencias || []).slice(0, 2000).map(function (a) { var o = {}; CAMPOS_AGENCIA.forEach(function (c) { o[c] = recorta(a[c], 220); }); o.correo = o.correo.toLowerCase(); o.ciudad = o.ciudad.toUpperCase(); return o; }).filter(function (a) { return a.codigo && a.nombre && a.ciudad && a.provincia; });
     if (!ags.length) return no('vacio', 'La lista llegó vacía. Cada agencia necesita código, nombre, ciudad y provincia.');
@@ -362,7 +436,13 @@ return { ok: true, yo: yo, vienen: bd.guias().filter(function (g) { return g.cod
     us = dueno.concat(us.filter(function (u) { return !dueno.some(function (y) { return y.correo.toLowerCase() === u.correo; }); }));
     bd.guardarUsuarios(us); return { ok: true, usuarios: us };
   }
+  if (accion === 'equipo') {   // a quién se le escribe y quién puede ver la pantalla de transporte
+    var eq = (d.equipo || []).slice(0, 40).map(function (p) { return { correo: recorta(p.correo, 120).toLowerCase(), nombre: recorta(p.nombre, 60), jtm: !!p.jtm, prov: !!p.prov, sup: !!p.sup }; }), vi = {};
+    if (eq.some(function (p) { return !/^\S+@\S+\.\S+$/.test(p.correo) || !p.nombre; })) return no('datos', 'Cada persona necesita nombre y correo.');
+    eq = eq.filter(function (p) { if (vi[p.correo]) return false; vi[p.correo] = 1; return true; });
+    bd.guardarAjustes(Object.assign({}, bd.ajustes(), { equipo: eq })); return { ok: true, equipo: eq };
+  }
   if (accion === 'claveBodega') { if (!SEDES[d.sede]) return no('sede', 'Elige el CEDIS.'); bd.guardarClave(d.sede, ctx.azar(16)); bd.bitacora([[ahora, '', 'Clave nueva para CEDIS ' + SEDES[d.sede], '', yo.nombre, yo.correo || '', '', '', '']]); return { ok: true, claves: bd.claves() }; }
-  if (accion === 'ajustes') { var aa = d.ajustes || {}, oo = { diasAlerta: Math.min(30, Math.max(1, Math.floor(+aa.diasAlerta) || 3)), area: recorta(aa.area, 80) }; bd.guardarAjustes(oo); return { ok: true, ajustes: oo }; }
+  if (accion === 'ajustes') { var aa = d.ajustes || {}, oo = { diasAlerta: Math.min(30, Math.max(1, Math.floor(+aa.diasAlerta) || 3)), area: recorta(aa.area, 80) }; oo = Object.assign({}, bd.ajustes(), oo); bd.guardarAjustes(oo); return { ok: true, ajustes: oo }; }
   return no('accion', 'Acción desconocida.');
 }
