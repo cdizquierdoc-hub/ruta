@@ -34,7 +34,7 @@ async function pintar() {
 function pantalla(f) { $('#aviso').className = ''; APP.style.animation = 'none'; void APP.offsetWidth; APP.style.animation = ''; window.scrollTo(0, 0); f(); }
 window.addEventListener('hashchange', pintar);
 /* Encabezado de cada pantalla: volver + una sola pregunta */
-function cabeza(t, sub, atras) { setTimeout(function () { var b = $('#atras'); if (b) b.onclick = atras || function () { ir('inicio'); }; }); return '<button class="atras" id="atras">' + ico('sig', 22) + (atras ? 'Atrás' : 'Inicio') + '</button><h1 class="preg">' + t + '</h1>' + (sub ? '<p class="g subp">' + sub + '</p>' : ''); }
+function cabeza(t, sub, atras) { setTimeout(function () { var b = $('#atras'); if (b) b.onclick = atras || function () { ir('inicio'); }; }); return '<button type="button" class="atras" id="atras">' + ico('sig', 22) + (atras ? 'Atrás' : 'Inicio') + '</button><h1 class="preg">' + t + '</h1>' + (sub ? '<p class="g subp">' + sub + '</p>' : ''); }
 
 function vInicio() {
   var n = S.guias.filter(problema).length;
@@ -100,11 +100,8 @@ function verGuia(n) {
   var refresca = function (r, m) { if (!r.ok) { avisar(r.mensaje, 'mal'); return; } poner(r.guia); if (vista === 'tracking') vTracking(); verGuia(n); avisar(m); };
   if ($('#gi')) $('#gi').onclick = function () { ocupado(this, function () { return descargarPDF([g]); }); };
   if ($('#gl')) $('#gl').onclick = function () { ocupado(this, function () { return descargarPDF(lo.sort(function (a, b) { return a.n < b.n ? -1 : 1; })); }); };
-  if ($('#gres')) $('#gres').onclick = function () { ocupado(this, async function () { refresca(await api('resolver', { n: n }), 'Listo, problema resuelto.'); }); };
-  if ($('#ga')) $('#ga').onclick = function () {
-    HOJA.innerHTML = '<h1>¿Anular esta guía?</h1><p class="g" style="margin:10px 0 20px">Va para ' + esc(g.agencia) + '. Ya no se podrá usar y no se puede deshacer.</p><div class="fila"><button class="bt cor" id="as">Sí, anular</button><button class="bt cla" data-cerrar>No</button></div>'; HOJA.showModal();
-    $('#as').onclick = function () { ocupado(this, async function () { var r = await api('anular', { n: n }); HOJA.close(); refresca(r, 'Guía anulada.'); }); };
-  };
+  if ($('#gres')) $('#gres').onclick = async function () { if (!await confirmar('¿Ya se resolvió?', '<p>' + esc(g.nov.t) + ', ' + esc(g.agencia) + '</p>')) return; ocupado(this, async function () { refresca(await api('resolver', { n: n }), 'Listo, problema resuelto.'); }); };
+  if ($('#ga')) $('#ga').onclick = async function () { if (!await confirmar('¿Anular esta guía?', '<p class="ciu">' + esc(g.ciudad) + '</p><p><b>' + esc(g.agencia) + '</b></p><p>Ya no se podrá usar y no se puede deshacer.</p>', 'No, dejarla')) return; ocupado(this, async function () { refresca(await api('anular', { n: n }), 'Guía anulada.'); }); };
 }
 
 /* ---------- lo que comparten nueva guía y envío masivo ---------- */
@@ -114,7 +111,14 @@ function preguntaQue(titulo, sub, bot, atras, seguir) {
   masMenos(APP); $('#mn').onclick = function () { $('#obs').hidden = false; this.hidden = true; $('#obs').focus(); }; $('#con').focus();
   $('form').onsubmit = function (e) { e.preventDefault(); var b = Math.floor(+$('#bul').value); ENV.contenido = $('#con').value.trim(); ENV.fragil = $('#fra').checked; ENV.obs = $('#obs').value.trim(); if (!ENV.contenido) { avisar('Escribe qué envías.', 'mal'); $('#con').focus(); return; } if (!(b >= 1 && b <= 99)) { avisar('Los bultos van de 1 a 99.', 'mal'); return; } ENV.bultos = b; seguir($('.bt.alto')); };
 }
-async function crear(boton, lote, items) { await ocupado(boton, async function () { var r = await api('crear', { lote: lote, items: items.map(function (x) { return Object.assign({ remitente: S.pref.nombre, area: S.pref.area }, x); }) }); if (!r.ok) { avisar(r.mensaje, 'mal'); return; } S.guias = r.guias.slice().reverse().concat(S.guias); ENV = { hecho: r.guias }; pantalla(function () { listo(r.guias); }); }); }
+async function crear(boton, lote, items) {
+  var ags = items.map(function (x) { return S.agencias.find(function (a) { return a.codigo === x.cod; }); }), tot = items.reduce(function (a, x) { return a + x.bultos; }, 0), x = items[0], ok;
+  if (items.length === 1) ok = await confirmar('Estás haciendo una guía para:', '<p class="ciu">' + esc(ags[0].ciudad) + '</p><p><b>' + esc(ags[0].nombre) + '</b></p><p>' + esc(x.contenido) + ' · ' + plural(x.bultos, 'bulto', 'bultos') + (x.fragil ? ' · frágil' : '') + '</p>', 'Corregir');
+  else {
+    var cad = {}; ags.forEach(function (a) { cad[a.cadena || 'Otras'] = (cad[a.cadena || 'Otras'] || 0) + 1; }); var igual = items.every(function (y) { return y.contenido === x.contenido; });
+    ok = await confirmar('Estás haciendo ' + items.length + ' guías para:', '<p>' + Object.keys(cad).sort().map(function (c) { return '<b>' + esc(c) + '</b> ' + cad[c]; }).join(' · ') + '</p>' + (items.length <= 6 ? '<p>' + ags.map(function (a) { return esc(a.nombre); }).join(', ') + '</p>' : '') + '<p>' + (igual ? esc(x.contenido) : 'Contenidos distintos') + ' · ' + plural(tot, 'bulto', 'bultos') + ' en total</p>', 'Corregir');
+  }
+  if (!ok) return; await ocupado(boton, async function () { var r = await api('crear', { lote: lote, items: items.map(function (x) { return Object.assign({ remitente: S.pref.nombre, area: S.pref.area }, x); }) }); if (!r.ok) { avisar(r.mensaje, 'mal'); return; } S.guias = r.guias.slice().reverse().concat(S.guias); ENV = { hecho: r.guias }; pantalla(function () { listo(r.guias); }); }); }
 function listo(gs) {
   var f = formato(), u = gs.length === 1;
   APP.innerHTML = '<div class="paso listo">' + ico('listo', 76) + '<h1 class="preg">' + (u ? 'Guía lista' : gs.length + ' guías listas') + '</h1><p class="g subp">' + (u ? 'Imprímela y pégala en ' + (gs[0].bultos > 1 ? 'cada bulto.' : 'el bulto.') : 'Imprímelas y pega una en cada bulto. La primera hoja va encima de todo, para la bodega.') + '</p><button class="bt cor gr alto" id="im">' + ico('imprimir', 28) + 'Descargar para imprimir</button><button class="enl" id="fo">' + (f === 'a4' ? 'Usar etiquetas de 10×15' : 'Usar hojas A4 (2 por hoja)') + '</button><div class="papel' + (f === 'a4' ? '' : ' chi') + '">' + vistaGuia(gs[0], f, 1) + '</div><div class="fila" style="justify-content:center;margin-top:18px"><button class="bt cla" id="ot">Hacer otra</button><button class="bt cla" id="in">Inicio</button></div></div>';

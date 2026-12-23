@@ -124,6 +124,17 @@ async function leerImagen(archivo) {
 }
 var audio; function pitido(bien) { try { audio = audio || new AudioContext(); var o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = bien ? 1250 : 240; g.gain.value = .12; o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + (bien ? .11 : .35)); } catch (e) { /* sin sonido */ } if (navigator.vibrate) navigator.vibrate(bien ? 60 : [90, 60, 90]); }
 
+/* Pregunta antes de hacer algo que cuenta. Siempre el mismo cuadro y el mismo botón: Confirmar. */
+function confirmar(titulo, detalle, no) {
+  return new Promise(function (listo) {
+    var d = document.createElement('dialog'), t0 = Date.now(), si = false; d.className = 'hoja conf';
+    d.innerHTML = '<h1>' + titulo + '</h1><div class="cdet">' + (detalle || '') + '</div><button class="bt cor gr alto" data-si>' + ico('ok', 26) + 'Confirmar</button><button class="bt cla gr" data-no>' + (no || 'Cancelar') + '</button>';
+    document.body.append(d); d.showModal(); $('[data-si]', d).focus();
+    $('[data-si]', d).onclick = function () { if (Date.now() - t0 < 350) return; si = true; d.close(); };   // evita confirmar sin querer con el mismo Enter
+    $('[data-no]', d).onclick = function () { d.close(); }; d.onclick = function (e) { if (e.target === d) d.close(); };
+    d.onclose = function () { d.remove(); listo(si); };
+  });
+}
 function marca(texto) { return '<div class="cab1"><img src="' + LOGO_CRESA + '" alt="Cresa"><i class="raya"></i><div class="marca"><b>RUTA</b><span>' + texto + '</span></div></div>'; }
 
 /* ---- guías de ejemplo: de hoy hasta hace tres meses ---- */

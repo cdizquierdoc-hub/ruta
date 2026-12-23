@@ -161,3 +161,4 @@ body.bod{transition:background .25s;padding-bottom:24px}body.bod.llega{backgroun
 .gigante i{width:168px;height:168px;border-radius:50%;background:#fff;color:var(--co);display:grid;place-items:center}
 .uno .vis{aspect-ratio:3/4;max-height:64vh;margin:0}#destello.sale{background:var(--m)}#destello em{display:block;font-style:normal;font-weight:800;font-size:24px;margin-top:10px}
 .dia{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:26px 0 10px;font-size:20px}.dia span{font-weight:400;font-size:15px;color:var(--g)}.preg2+.chips{margin-top:0}.fechas input{width:auto!important;min-width:180px}.chips{margin-bottom:0}
+.conf{text-align:center}.conf h1{font-size:24px;font-weight:600}.cdet{display:grid;gap:8px;margin:16px 0 22px;font-size:17px}.conf .bt+.bt{margin-top:10px}
