@@ -11,7 +11,7 @@ var SEDES = { GYE: 'Guayaquil', UIO: 'Quito' };
 var PROVINCIAS = ['AZUAY', 'BOLÍVAR', 'CAÑAR', 'CARCHI', 'CHIMBORAZO', 'COTOPAXI', 'EL ORO', 'ESMERALDAS', 'GALÁPAGOS', 'GUAYAS', 'IMBABURA',
   'LOJA', 'LOS RÍOS', 'MANABÍ', 'MORONA SANTIAGO', 'NAPO', 'ORELLANA', 'PASTAZA', 'PICHINCHA', 'SANTA ELENA',
   'SANTO DOMINGO DE LOS TSÁCHILAS', 'SUCUMBÍOS', 'TUNGURAHUA', 'ZAMORA CHINCHIPE'];
-var AJUSTES_BASE = { diasAlerta: 3, area: 'Mercadeo · Marcas Propias' };
+var AJUSTES_BASE = { diasAlerta: 3, area: '' };
 var CAMPOS_AGENCIA = ['codigo', 'nombre', 'anterior', 'cadena', 'ciudad', 'provincia', 'sector', 'direccion', 'referencia', 'jefe', 'telefono', 'correo', 'zona'];
 var DIA = 864e5, DURA = { agencia: 90 * DIA, guias: 30 * DIA, admin: 7 * DIA, bodega: 400 * DIA };
 
